@@ -594,11 +594,9 @@ def word_change_evidence(a, b, native_pair):
 
 
 def same_native_content(left, right):
-    if left.shape != right.shape or cv2.absdiff(left, right).max() > 34:
+    if left.shape != right.shape or cv2.absdiff(left, right).max() > 26:
         return False
-    first, second = (cv2.cvtColor(image, cv2.COLOR_BGR2GRAY).astype(np.int16) for image in (left, right))
-    signed = first - second
-    return np.abs(signed).max() <= 26 and not _compact_stroke(signed)
+    return not _compact_stroke(left.astype(np.int16) - right)
 
 
 def text_evidence(a,b,*,native_pair=None,reread_numeric=False):

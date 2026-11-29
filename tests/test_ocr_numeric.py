@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from slide_ocr import text_evidence, word_change_evidence
+from slide_ocr import same_native_content, text_evidence, word_change_evidence
 
 
 def _capture(*cells):
@@ -35,6 +35,13 @@ class NumericEvidenceTests(unittest.TestCase):
         changed = pixels.copy()
         changed[165:173, 660:671] = 35
         self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (0, True))
+
+    def test_color_only_stroke_does_not_pass_native_duplicate_check(self):
+        pixels = np.full((100, 100, 3), 200, np.uint8)
+        changed = pixels.copy()
+        changed[20:23, 30:50, 0] -= 20
+        self.assertFalse(same_native_content(pixels, changed))
+        self.assertTrue(same_native_content(pixels, pixels - 6))
 
     def test_identical_rows_match_even_when_their_centers_are_close(self):
         a = _capture(('4 (80.0)', 160, 20), ('1 (20.0)', 177, 20))

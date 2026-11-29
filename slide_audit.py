@@ -11,7 +11,7 @@ import cv2
 
 from slide_regions import extract
 from slide_ocr import local_numeric_evidence, read_text, refine_export_text, same_native_content, text_evidence, signature, word_change_evidence
-from slide_speakers import CHECK_SPEAKER, ENGINE, SPEAKER_ONLY, create_detector, is_protected_slide, speaker_status
+from slide_speakers import CHECK_SPEAKER, ENGINE, SPEAKER_ONLY, confirmed_broadcast_cameras, create_detector, is_protected_slide, speaker_status
 from slide_transitions import ONE_SIDED_REVIEW_REASON
 
 NUMERIC_REVIEW = 'check possible changed value'
@@ -32,9 +32,23 @@ def audit_speaker_frames(source, groups, by_id, args, decode, ocr_enabled):
         return report
 
     cache = getattr(args, 'ocr_cache', Path(__file__).with_name('.cache') / 'ocr')
+    broadcast_cameras = confirmed_broadcast_cameras(
+        by_id.values(), detector, lambda item: decode(source.read(item['name'])),
+        lambda pane: read_text(pane, cache)
+    ) if ocr_enabled else set()
     for group in groups:
         original = by_id[group['representative']]
         if original.get('transition_review'):
+            continue
+        if original['id'] in broadcast_cameras:
+            report['checked_groups'] += 1
+            if all(member in broadcast_cameras for member in group['members']):
+                group.update(excluded=True, auto_exclusion='speaker-only')
+                report['auto_excluded'].append({'group': group['id'], 'representative': original['id'],
+                                                'reason': 'broadcast camera pane'})
+            else:
+                group['speaker_review'] = True
+                report['needs_review'].append({'group': group['id'], 'representative': original['id']})
             continue
         if is_protected_slide(original):
             continue
@@ -378,10 +392,12 @@ def audit(source,items,groups,decisions,candidates,args,out):
             reasons.append(CHECK_SPEAKER)
         group['review_reasons']=reasons
         group['needs_review']=bool(reasons)
+    candidates = [pair for pair in candidates
+                  if not any(owners[pair[key]].get('excluded') for key in ('a', 'b'))]
     for pair in candidates:
-        owners=[next(g for g in groups if pair[k] in g['members']) for k in ('a','b')]
-        if owners[0]['id']!=owners[1]['id'] and not any(g.get('excluded') for g in owners):
-            for g in owners:
+        pair_groups = [owners[pair[key]] for key in ('a', 'b')]
+        if pair_groups[0]['id'] != pair_groups[1]['id']:
+            for g in pair_groups:
                 if 'possible duplicate / build' not in g['review_reasons']:
                     g['review_reasons'].append('possible duplicate / build')
                 g['needs_review']=True

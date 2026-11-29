@@ -210,9 +210,15 @@ def apply_presenter_crops(source, items, pool, thumbs):
 
     def verify_layout(item):
         image = decode(source.read(item['name']))
-        matches = [crop for crop, anchor in profiles if (observed := broadcast_crop_profile(image, crop, require_canvas=True)) is not None
-                   and np.mean(cv2.absdiff(observed, anchor)) <= 4]
-        return (item, matches[0]) if len(matches) == 1 else None
+        matching = [crop for crop, anchor in profiles
+                    if (observed := broadcast_crop_profile(image, crop)) is not None
+                    and np.mean(cv2.absdiff(observed, anchor)) <= 4]
+        canvas = [crop for crop in matching if broadcast_crop_profile(image, crop, require_canvas=True) is not None]
+        if len(canvas) == 1:
+            return item, canvas[0]
+        if not canvas and len(matching) == 1:
+            item['_broadcast_camera_crop'] = matching[0]
+        return None
 
     if profiles:
         crops.extend(task for task in pool.map(verify_layout, unresolved) if task is not None)
