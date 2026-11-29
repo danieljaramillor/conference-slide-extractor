@@ -23,10 +23,10 @@ class NumericEvidenceTests(unittest.TestCase):
         a = _capture(('After treatment the result was stable', 160, 20))
         b = _capture(('After treatment the result was unstable', 161, 20))
         pixels = np.full((800, 1440, 3), 248, np.uint8)
-        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, pixels)), (1, False))
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, pixels)), (1, False, set()))
         changed = pixels.copy()
         changed[165:173, 660:671] = 35
-        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (1, True))
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (1, True, set()))
 
     def test_a_changed_percent_symbol_can_be_material_without_word_edits(self):
         a = _capture(('47.8%', 160, 20))
@@ -34,7 +34,25 @@ class NumericEvidenceTests(unittest.TestCase):
         pixels = np.full((800, 1440, 3), 248, np.uint8)
         changed = pixels.copy()
         changed[165:173, 660:671] = 35
-        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (0, True))
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (0, True, set()))
+
+    def test_cursor_over_a_word_prefers_the_uncovered_capture(self):
+        a = _capture(('ECOG P5 0-2', 160, 20))
+        b = _capture(('ECOG PS 0-2', 160, 20))
+        clear = np.full((800, 1440, 3), 42, np.uint8)
+        covered = clear.copy()
+        cursor = ('+.......', '+.-.....', '++--....', '+.++....', '+.++....',
+                  '+.++++..', '+...++..', '+++...+.', '++++--..', '+..++-..',
+                  '...++--.', '...-..-.', '...---..')
+        for y, row in enumerate(cursor, 163):
+            for x, stroke in enumerate(row, 676):
+                if stroke == '+':
+                    covered[y, x] = 230
+                if stroke == '-':
+                    clear[y, x] = 230
+        self.assertEqual(word_change_evidence(a, b, lambda: (covered, clear)), (1, False, {'a'}))
+        covered[170:173, 651:654] = 230
+        self.assertEqual(word_change_evidence(a, b, lambda: (covered, clear)), (1, True, set()))
 
     def test_color_only_stroke_does_not_pass_native_duplicate_check(self):
         pixels = np.full((100, 100, 3), 200, np.uint8)

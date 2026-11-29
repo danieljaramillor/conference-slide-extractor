@@ -374,7 +374,22 @@ def _white_arrow_on_dark(stroke, covered, clear):
             and np.count_nonzero(bright[round(.72*height):, width//2:]) >= 2)
 
 
-def _cursor_bounds(covered, clear, first, second):
+def _white_cursor_over_text(stroke, covered, clear):
+    if np.median(clear) > 135:
+        return False
+    height, width = stroke.shape
+    bright = (stroke > 55) & (covered >= 180)
+    left = bright[:round(.72 * height), :max(1, round(.25 * width))]
+    upper = bright[:max(2, round(.23 * height))]
+    middle = bright[round(.33 * height):round(.72 * height)]
+    upper_columns = np.flatnonzero(upper.any(axis=0))
+    middle_columns = np.flatnonzero(middle.any(axis=0))
+    return (left.any(axis=1).sum() >= .53 * height and upper_columns.size and middle_columns.size
+            and middle_columns[-1] - upper_columns[-1] >= .35 * width
+            and np.count_nonzero(stroke[round(.67 * height):, width // 3:] < -30) >= 3)
+
+
+def _cursor_bounds(covered, clear, first, second, *, anywhere=False):
     if covered.shape != clear.shape:
         return None
     x1, y1, x2, y2 = _numeric_box(covered.shape, first, second, 5)
@@ -388,8 +403,13 @@ def _cursor_bounds(covered, clear, first, second):
     for x, y, w, h, count in stats[1:]:
         if not (6 <= w <= 22 and 9 <= h <= 30 and .42 <= w / h <= .94):
             continue
-        if x > .40 * signed.shape[1] or cv2.countNonZero(mask) - count > 8:
+        if (not anywhere and x > .40 * signed.shape[1]) or cv2.countNonZero(mask) - count > 8:
             continue
+        if anywhere:
+            outside = signed.copy()
+            outside[max(0, y - 1):y + h + 1, max(0, x - 1):x + w + 1] = 0
+            if _compact_stroke(outside):
+                continue
         # The outline is visible even when the white interior is on white paper.
         # Removing a printed digit cannot add the separate outline and tail.
         stroke = signed[y:y+h, x:x+w]
@@ -404,7 +424,8 @@ def _cursor_bounds(covered, clear, first, second):
                 and bright_fill and np.count_nonzero(tip < -50) >= 4):
             return x1 + x, y1 + y, w, h
         position = np.s_[y:y+h, x:x+w]
-        if _white_arrow_on_dark(stroke, levels[0][position], levels[1][position]):
+        if (_white_arrow_on_dark(stroke, levels[0][position], levels[1][position])
+                or (anywhere and _white_cursor_over_text(stroke, levels[0][position], levels[1][position]))):
             return x1 + x, y1 + y, w, h
     return None
 
@@ -568,6 +589,7 @@ def word_change_evidence(a, b, native_pair):
     remaining = set(range(len(second)))
     anchors = [line['center'] - line['size'] * [.5, 0] for line in second]
     edits, visible = 0, False
+    occluded = set()
     for line in first:
         anchor = line['center'] - line['size'] * [.5, 0]
         candidates = [(float(dx + dy), index) for index in remaining
@@ -580,17 +602,23 @@ def word_change_evidence(a, b, native_pair):
             old = normalized(line['text']).split()
             new = normalized(other['text']).split()
             opcodes = SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
-            edits += sum(max(j - i, n - m) for op, i, j, m, n in opcodes if op != 'equal')
+            line_edits = sum(max(j - i, n - m) for op, i, j, m, n in opcodes if op != 'equal')
+            edits += line_edits
             different = (old != new or _values(line['text']) != _values(other['text'])
                          or _VALUE_SYMBOLS.findall(line['text']) != _VALUE_SYMBOLS.findall(other['text']))
             if (different and min(line['score'], other['score']) >= .90
                     and not _same_numeric_pixels(left, right, line, other)
                     and not _same_reference_pixels(left, right, line, other)):
-                visible = True
+                if line_edits == 1 and _cursor_bounds(left, right, line, other, anywhere=True):
+                    occluded.add('a')
+                elif line_edits == 1 and _cursor_bounds(right, left, other, line, anywhere=True):
+                    occluded.add('b')
+                else:
+                    visible = True
         else:
             edits += len(normalized(line['text']).split())
     edits += sum(len(normalized(second[index]['text']).split()) for index in remaining)
-    return edits, visible
+    return edits, visible, occluded
 
 
 def same_native_content(left, right):

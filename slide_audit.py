@@ -215,6 +215,11 @@ def audit(source,items,groups,decisions,candidates,args,out):
                 changes = word_changes(a, b)
                 if changes and changes[1]:
                     changes = word_changes(a, b, refine=True)
+                if changes and not changes[1]:
+                    if changes[2] == {'a'}:
+                        clear_alternates[a['id']].add(b['id'])
+                    elif changes[2] == {'b'}:
+                        clear_alternates[b['id']].add(a['id'])
             if evidence['numeric_conflict'] or (changes and changes[1]):
                 remember_numeric(a, b, evidence)
                 if changes and changes[1]:
@@ -277,6 +282,7 @@ def audit(source,items,groups,decisions,candidates,args,out):
                                           and same_native_content(native_for_comparison(a['id']),
                                                                   native_for_comparison(b['id'])))
                     dup = word_duplicate
+                word_occlusions = set()
                 if dup and not word_duplicate and not evidence.get('numeric_occlusions'):
                     changes = word_changes(a, b)
                     refined = word_changes(a, b, refine=True) if changes and changes[1] else None
@@ -286,6 +292,8 @@ def audit(source,items,groups,decisions,candidates,args,out):
                         separations[b['id']].add(a['id'])
                         blocked.add(b['id'])
                         continue
+                    if checked := refined or changes:
+                        word_occlusions = checked[2]
                 if not (dup or build):
                     continue
                 evidence = dict(compare_text(a, b, reread=True) if evidence['numeric_conflict'] else evidence)
@@ -303,8 +311,9 @@ def audit(source,items,groups,decisions,candidates,args,out):
                         choose_b=better_frame(b,a,compare(b,a,lambda item: native_for_comparison(item['id'])))
                 else:
                     choose_b=better_frame(b,a,{'duplicate':True})
-                    if evidence.get('numeric_occlusions') in (['a'], ['b']):
-                        choose_b = evidence['numeric_occlusions'] == ['a']
+                    obscured = set(evidence.get('numeric_occlusions', ())) | word_occlusions
+                    if len(obscured) == 1:
+                        choose_b = 'a' in obscured
                 if bool(a.get('crossfade')) != bool(b.get('crossfade')):
                     choose_b = not b.get('crossfade')
                 if choose_b:
