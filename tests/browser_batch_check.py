@@ -74,6 +74,11 @@ def check(program, python, fixture, screenshot, browser_channel='chrome'):
                 assert len(list((selected / 'slides').glob('*.png'))) == 4
                 page.screenshot(path=str(screenshot))
                 page.get_by_role('link', name='Review slides').click()
+                with page.expect_response(lambda response: response.url.endswith('/export-folder') and response.ok) as reviewed:
+                    page.get_by_role('button', name='Save slides to folder').click()
+                reviewed_folder = Path(reviewed.value.json()['directory'])
+                assert (reviewed_folder / 'presentation.txt').is_file()
+                assert len(list((reviewed_folder / 'slides').glob('*.png'))) == 4
                 page.locator('#slides-tab').click()
                 assert page.locator('#filter').input_value() == 'included'
                 page.wait_for_function("document.querySelectorAll('.card').length === 4", timeout=8000)

@@ -175,7 +175,7 @@ def check_transition_review(directory, *, browser_channel='chrome'):
                 blend = page.locator(f'#group-{transition["id"]}')
                 expect(blend.locator('.info > .badge')).to_have_text('Blended transition')
                 blend.get_by_role('button', name='Restore to deck').click()
-                page.get_by_role('button', name='Continue to export').click()
+                page.locator('#issues-tab').click()
                 expect(page.locator('#issue-reasons')).to_contain_text('overlap between two slides')
                 page.get_by_role('button', name='Exclude slide').click()
                 page.get_by_role('button', name='Continue to deck review').click()
