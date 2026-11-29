@@ -15,7 +15,7 @@ import numpy as np
 
 from slide_audit import audit_speaker_frames
 from slide_dedupe import run
-from slide_speakers import MODEL, create_detector, has_slide_text, speaker_status
+from slide_speakers import MODEL, confirmed_broadcast_cameras, create_detector, has_slide_text, speaker_status
 from mixed_fixtures import make_slide
 from speaker_fixtures import camera_capture, load_portrait
 
@@ -54,6 +54,26 @@ class SpeakerDetectionTests(unittest.TestCase):
         item = self.item(lines=[self.line('SPEAKERS', 36)])
         self.assertTrue(has_slide_text(item))
         self.assertIsNone(speaker_status(self.detector, self.image(), item))
+
+    def test_broadcast_camera_requires_motion_and_clear_pane_text(self):
+        images = {}
+        items = []
+        height, width = self.portrait.shape[:2]
+        for index, x in enumerate((195, 225, 255, 285), 1):
+            frame = np.full((420, 720, 3), 18, np.uint8)
+            frame[100:100+height, x:x+width] = self.portrait
+            name = f'capture_{index:02}.png'
+            images[name] = frame
+            items.append({**self.item(index, lines=[self.line('Conference schedule', 18)]), 'name': name,
+                          '_broadcast_camera_crop': (0., 60/420, 640/720, 1.)})
+        read = lambda item: images[item['name']]
+        empty = lambda pane: {'status': 'ok', 'characters': 0}
+        self.assertEqual(confirmed_broadcast_cameras(items, self.detector, read, empty), {1, 2, 3, 4})
+        self.assertEqual(confirmed_broadcast_cameras(items, self.detector, lambda item: read(items[0]), empty), set())
+        self.assertEqual(confirmed_broadcast_cameras(
+            items, self.detector, read, lambda pane: {'status': 'ok', 'characters': 100}), set())
+        self.assertEqual(confirmed_broadcast_cameras(
+            items, self.detector, read, lambda pane: {'status': 'error'}), set())
 
     def test_bright_headshot_and_dark_fullframe_are_reviewed(self):
         self.assertEqual(speaker_status(self.detector, self.image(fill=155), self.item()), 'review')

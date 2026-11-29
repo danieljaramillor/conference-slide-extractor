@@ -8,7 +8,7 @@ let completedBuild=null,completedCandidate=null,completedComparison=null,complet
 const comparisonCache=new Map();
 let issueIndex=0, activeIssue=null, lastIssueDecision=null;
 let numericReviewsByGroup=new Map();
-let deckReviewed=false, exporting=false, zoomTrigger=null, cropTrigger=null;
+let exporting=false, zoomTrigger=null, cropTrigger=null;
 let revision=Date.now();
 const $=id=>document.getElementById(id),owner=id=>groups.find(g=>g.members.includes(id));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -35,7 +35,6 @@ function setExclusionType(group,type){
 const payload=()=>({version:2,source:data.source,manifest_id:data.manifest_id,groups,crops,revision,resolved_pairs:[...resolvedPairs]});
 function notify(s){$('status').textContent=s}
 function persist(){
- deckReviewed=false;
  $('download').hidden=true;
  revision=Math.max(Date.now(),revision+1);
  const body=JSON.stringify(payload());
@@ -515,12 +514,11 @@ const sections=['comparison-view','issue-view','slide-view','export-view'];
 const stepNames={compare:'Review builds',issues:'Slide issues',slides:'Review deck',export:'Export'};
 function renderWorkflow(familyCount,issueCount,included,excluded){
  const step=stepOrder.indexOf(activeView);
- const firstPending=familyCount?'compare':issueCount?'issues':null;
  $('pair-count').textContent=familyCount?`${familyCount} group${familyCount===1?'':'s'} left`:'Complete';
  $('issue-count').textContent=issueCount?`${issueCount} left`:'Complete';
- $('deck-count').textContent=deckReviewed?'Reviewed':`${included} included`;
- $('export-step-status').textContent=deckReviewed&&included?'Ready':'After review';
- const locked=[false,Boolean(familyCount),Boolean(firstPending),!deckReviewed||!included||Boolean(firstPending)];
+ $('deck-count').textContent=`${included} included`;
+ $('export-step-status').textContent=included?'Ready':'No slides';
+ const locked=[false,false,false,!included];
  stepOrder.forEach((view,index)=>{
   const button=$(view+'-tab');
   const current=index===step;
@@ -533,17 +531,15 @@ function renderWorkflow(familyCount,issueCount,included,excluded){
  $('back-step').disabled=exporting;
  $('back-step').textContent=step>0?`Back to ${stepNames[stepOrder[step-1]].toLowerCase()}`:'Back';
  const next=$('continue-step');
- const earlierPending=firstPending&&stepOrder.indexOf(firstPending)<step;
- const nextView=earlierPending?firstPending:stepOrder[step+1];
+ const nextView=stepOrder[step+1];
  next.hidden=step===3;
- next.disabled=activeView===firstPending||(step===2&&!included&&!firstPending);
+ next.disabled=exporting||(step===2&&!included);
  next.dataset.next=nextView||'';
- next.textContent=earlierPending?`Return to ${stepNames[nextView].toLowerCase()}`:
-  ({issues:'Continue to slide issues',slides:'Continue to deck review',export:'Continue to export'})[nextView]||'Continue';
- $('step-hint').textContent=activeView===firstPending?
-  `Resolve the remaining ${activeView==='compare'?'build comparisons':'slide issues'} to continue.`:
-  step===2&&!included&&!firstPending?(excluded?'Restore an excluded capture to continue.':'There are no slides to export.'):'';
+ next.textContent=({issues:'Continue to slide issues',slides:'Continue to deck review',export:'Continue to export'})[nextView]||'Continue';
+ $('step-hint').textContent=step===2&&!included?(excluded?'Restore an excluded capture to continue.':'There are no slides to export.'):'';
  $('step-hint').hidden=!$('step-hint').textContent;
+ $('export-folder').hidden=!server;
+ $('export-folder').disabled=exporting||!included;
  $('export').hidden=!server;
  $('export').disabled=exporting||locked[3];
  $('export-offline').hidden=server;
@@ -665,7 +661,6 @@ $('back-step').onclick=()=>{
 };
 $('continue-step').onclick=()=>{
  const next=$('continue-step').dataset.next;
- if(next==='export')deckReviewed=true;
  navigate(next);
 };
 function goToSuggestion(index){
@@ -841,6 +836,19 @@ $('merge').onclick=()=>{
 $('ack').onclick=()=>{if(!selected.size)return notify('Select at least one slide.');for(const g of groups)if(selected.has(g.id))g.acknowledged=true;selected.clear();lastPairDecision=null;lastIssueDecision=null;persist();render();notify('Marked checked.')};
 $('save').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(payload(),null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='review-decisions.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('Decisions downloaded.')};
 $('load').onclick=()=>$('loadfile').click();$('loadfile').onchange=async e=>{try{restore(JSON.parse(await e.target.files[0].text()));persist();render();notify('Decisions loaded')}catch(err){notify(err.message)}};
+$('export-folder').onclick=async()=>{
+ if($('export-folder').disabled)return;
+ exporting=true;
+ render();
+ try{
+  notify('Saving slides and presentation text…');
+  const response=await fetch('export-folder',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':REVIEW_TOKEN},body:JSON.stringify(payload())});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error);
+  notify(`Saved ${result.count} slides and text to ${result.directory}`);
+ }catch(error){notify(error.message)}
+ finally{exporting=false;render()}
+};
 function exportFilename(){
  const basename=data.source.split(/[\\/]/).pop().replace(/\.zip$/i,'');
  const safe=basename.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-');

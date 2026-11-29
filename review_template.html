@@ -14,6 +14,7 @@
     </div>
     <div class="topbar">
       <div><h1>Review slides</h1><div id="stats"></div></div>
+      <button id="export-folder" class="primary" hidden>Save slides to folder</button>
     </div>
     <nav class="workflow" aria-label="Review workflow">
       <button id="compare-tab"><span class="step-number" aria-hidden="true">1</span><span>Review builds <small id="pair-count"></small></span></button>
@@ -147,9 +148,9 @@
       <div id="grid" class="grid"></div>
     </section>
     <section id="export-view" class="export-panel glass" aria-labelledby="export-title" hidden>
-      <h2 id="export-title" tabindex="-1">Export reviewed slides</h2>
+      <h2 id="export-title" tabindex="-1">Export slides</h2>
       <p id="export-summary"></p>
-      <p id="export-description">Your ZIP includes slide images, original captures, a session text file (slides.jsonl), and a CSV mapping.</p>
+      <p id="export-description">Your export includes slide images, original captures, presentation text, and a CSV mapping.</p>
       <div class="export-area">
         <button id="export" class="primary" hidden>Export slides</button>
         <a id="download" class="download-link" hidden>Download export ZIP</a>

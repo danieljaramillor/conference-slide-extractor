@@ -38,7 +38,7 @@ def check(directory, screenshot):
                 page.wait_for_function('document.querySelectorAll("#compare-cards img").length === 2')
                 page.wait_for_function('Array.from(document.querySelectorAll("#compare-cards img")).every(img => img.naturalWidth > 1000)')
                 for step in ('issues-tab', 'slides-tab', 'export-tab'):
-                    assert page.locator('#'+step).is_disabled()
+                    assert page.locator('#'+step).is_enabled()
                 visible.first.click()
                 page.get_by_role('dialog', name='Enlarged slide').wait_for()
                 page.keyboard.press('Escape')

@@ -1,6 +1,7 @@
 """End-to-end team package smoke test from ZIP selection through downloaded export."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ def check(program, python, fixture, screenshot, browser_channel='chrome'):
                 raise RuntimeError(f'Unexpected application startup: {startup.strip() or "no output"}')
             url = startup.split()[1]
             with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(channel=browser_channel, headless=True)
+                browser = playwright.chromium.launch(channel=browser_channel, headless=True, executable_path=shutil.which('chromium') if sys.platform == 'linux' else None)
                 page = browser.new_page(viewport={'width': 1320, 'height': 920}, accept_downloads=True)
                 errors, external = [], []
                 page.on('pageerror', lambda error: errors.append(str(error)))
@@ -66,8 +67,18 @@ def check(program, python, fixture, screenshot, browser_channel='chrome'):
                 assert page.locator('#file-name').inner_text() == Path(fixture).name
                 page.locator('#start').click()
                 page.get_by_role('link', name='Review slides').wait_for(timeout=90_000)
+                with page.expect_response(lambda response: response.url.endswith('/save-selected') and response.ok) as folder:
+                    page.get_by_role('button', name='Open slide folder').click()
+                selected = Path(folder.value.json()['directory'])
+                assert (selected / 'presentation.txt').is_file()
+                assert len(list((selected / 'slides').glob('*.png'))) == 4
                 page.screenshot(path=str(screenshot))
                 page.get_by_role('link', name='Review slides').click()
+                with page.expect_response(lambda response: response.url.endswith('/export-folder') and response.ok) as reviewed:
+                    page.get_by_role('button', name='Save slides to folder').click()
+                reviewed_folder = Path(reviewed.value.json()['directory'])
+                assert (reviewed_folder / 'presentation.txt').is_file()
+                assert len(list((reviewed_folder / 'slides').glob('*.png'))) == 4
                 page.locator('#slides-tab').click()
                 assert page.locator('#filter').input_value() == 'included'
                 page.wait_for_function("document.querySelectorAll('.card').length === 4", timeout=8000)
@@ -83,15 +94,31 @@ def check(program, python, fixture, screenshot, browser_channel='chrome'):
                 with zipfile.ZipFile(result.value.path()) as downloaded:
                     names = downloaded.namelist()
                     assert len([n for n in names if n.startswith('slides/')]) == 4
-                    assert len([n for n in names if n.endswith('.txt')]) == 4
+                    assert len([n for n in names if n.startswith('text/') and n.endswith('.txt')]) == 4
+                    assert 'presentation.txt' in names
                     assert downloaded.testzip() is None
                 page.get_by_role('link', name='Back to batches').click()
                 page.get_by_role('link', name='Review slides').wait_for()
+                screenshots = Path(directory) / 'folder-upload'
+                screenshots.mkdir()
+                with zipfile.ZipFile(fixture) as archive:
+                    for name in archive.namelist():
+                        if name.lower().endswith(('.png', '.jpg', '.jpeg')):
+                            capture = screenshots / name
+                            capture.parent.mkdir(parents=True, exist_ok=True)
+                            capture.write_bytes(archive.read(name))
+                page.locator('#folder').set_input_files(screenshots)
+                with page.expect_response(lambda response: response.url.endswith('/jobs') and response.status == 202) as uploaded:
+                    page.locator('#start').click()
+                folder_batch = uploaded.value.json()['id']
+                page.locator(f'a[href="/batches/{folder_batch}/"]').wait_for(timeout=90_000)
+                manifest = json.loads((Path(directory) / folder_batch / 'result/manifest.json').read_text('utf-8'))
+                assert manifest['stats']['selected'] == 4
                 assert not errors, errors
                 assert not external, external
                 browser.close()
             jobs = [json.loads(file.read_text(encoding='utf-8')) for file in Path(directory).glob('*/batch.json')]
-            assert sorted(job['state'] for job in jobs) == ['failed', 'ready']
+            assert sorted(job['state'] for job in jobs) == ['failed', 'ready', 'ready']
         finally:
             if frozen and proc.poll() is None:
                 # A one-file Windows bundle runs the app in a child bootloader process.

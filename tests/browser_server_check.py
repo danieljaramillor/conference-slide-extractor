@@ -39,7 +39,7 @@ def check(directory):
             page.goto(base)
             page.wait_for_function("typeof groups !== 'undefined'")
             assert page.locator('#slides-tab').get_attribute('aria-current') == 'step'
-            assert page.locator('#export-tab').is_disabled()
+            assert page.locator('#export-tab').is_enabled()
             page.locator('#slides-tab').click()
             page.locator('#filter').select_option('all')
             page.locator('#grid [data-zoom]').first.click()
@@ -50,13 +50,13 @@ def check(directory):
             page.locator('#cx1').fill('2');page.locator('#cy1').fill('2');page.locator('#cx2').fill('98');page.locator('#cy2').fill('98')
             page.locator('#applycrop').click()
             page.wait_for_function('Object.keys(crops).length===1')
-            assert page.locator('#continue-step').inner_text() == 'Return to slide issues'
+            assert page.locator('#continue-step').inner_text() == 'Continue to export'
             assert page.locator('#export').is_hidden()
             page.wait_for_timeout(300)
             assert (root/'review-state.json').exists()
             page.reload();page.wait_for_function('Object.keys(crops).length===1')
             assert page.locator('#issues-tab').get_attribute('aria-current') == 'step'
-            assert page.locator('#slides-tab').is_disabled()
+            assert page.locator('#slides-tab').is_enabled()
             assert page.locator('#export').is_hidden()
             assert 'updated crop' in page.locator('#issue-reasons').inner_text()
             assert '?crop=' in page.locator('#issue-preview img').get_attribute('src')

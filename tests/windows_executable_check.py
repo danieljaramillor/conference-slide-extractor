@@ -45,7 +45,9 @@ def check_inbox(executable, root):
     assert manifest['stats']['processed'] == 3 and manifest['stats']['selected'] == 2
     records = (manifest_file.parent / 'selected/slides.jsonl').read_text(encoding='utf-8').splitlines()
     assert len(records) == 2
+    presentation = (manifest_file.parent / 'selected/presentation.txt').read_text(encoding='utf-8')
     for line, expected in zip(records, ('How captures become slides', 'What is in the export')):
+        assert expected.lower() in presentation.lower(), presentation
         record = json.loads(line)
         assert record['ocr_status'] == 'ok' and expected.lower() in record['text'].lower(), record
     assert 'Processed 0 batch(es)' in command('run-inbox')
