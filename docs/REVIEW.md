@@ -15,7 +15,7 @@ The app crops out separate presenter panes when it can confirm the slide boundar
 | A chart, column, value, or panel is different and both captures contain unique information | **Keep both slides**. |
 | You cannot tell yet | Use the next-comparison arrow or choose another suggestion from the menu. The skipped pair stays in the queue. |
 
-Pair decisions move you to the next unresolved suggestion and save to the batch. **Undo last pair decision** is available during the current review session. Once the pair queue is clear, continue to **Slide issues**.
+Pair decisions move you to the next unresolved suggestion and save to the batch. **Undo last pair decision** is available during the current review session. You can open **Slide issues**, **Review deck**, or **Export** whenever you need them.
 
 ## Check one flagged slide at a time
 
@@ -23,11 +23,11 @@ In **Slide issues**, read **What to check** next to the current image. Click the
 
 **Check possible changed value** shows the same region from two captures with the original and local OCR readings when available. Compare the pixels and use **Mark checked and next** to keep both slides. If you confirm the two slides are equivalent, select both in **Review deck** and use **Merge selected**.
 
-After applying a crop, check the updated preview before approving it. Export refreshes OCR for changed crops and selected captures that lack text. Slides with small text may receive an additional higher-resolution pass. The ZIP includes `slides/`, `originals/`, `text/`, `mapping.csv`, and `slides.jsonl`. The session text file follows the reviewed deck order and includes text, printed slide numbers supported by a label or a consistent footer sequence, and reconstructed table rows when supported by the image.
+After applying a crop, check the updated preview before approving it. Export refreshes OCR for changed crops and selected captures that lack text. Slides with small text may receive an additional higher-resolution pass. The ZIP includes `slides/`, `originals/`, `text/`, `mapping.csv`, `presentation.txt`, and `slides.jsonl`. The session text file follows the reviewed deck order and includes text, printed slide numbers supported by a label or a consistent footer sequence, and reconstructed table rows when supported by the image.
 
 ## Review the deck
 
-Open **Review deck** when both queues are clear. The default view shows included slides in export order. You can search filenames, inspect alternate captures, split or merge groups, and restore captures through the **Excluded** filter. If an edit creates a new pair or slide issue, complete that check before exporting. Select **Continue to export** when the deck is ready.
+Open **Review deck** to browse the automatic selection. The default view shows included slides in export order. You can search filenames, inspect alternate captures, split or merge groups, and restore captures through the **Excluded** filter. Select **Save slides to folder** to save your current selection or use **Export** to create a ZIP.
 
 Use **Inspect grouped build** to open a build and compare the selected export capture with any alternate. You can toggle highlights and close the preview while keeping the current selection.
 

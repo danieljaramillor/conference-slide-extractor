@@ -5,6 +5,7 @@ import hashlib
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 import json
 import mimetypes
+import os
 from pathlib import Path
 import secrets
 import shutil
@@ -19,6 +20,17 @@ import cv2
 from slide_comparison import compare_captures
 from slide_ocr import text_evidence
 from slide_regions import extract
+
+
+def open_export_folder(directory):
+    """Reveal the export on the Windows machine running the local application."""
+    if os.name != 'nt':
+        return False
+    try:
+        os.startfile(str(directory))
+    except OSError:
+        return False
+    return True
 
 
 def review_handler(directory):
@@ -147,7 +159,7 @@ def review_handler(directory):
             self.review_post()
 
         def review_post(self):
-            if self.path not in ('/export','/decisions') or not secrets.compare_digest(self.headers.get('X-Review-Token',''),token):
+            if self.path not in ('/export','/export-folder','/decisions') or not secrets.compare_digest(self.headers.get('X-Review-Token',''),token):
                 return self.respond({'error':'Invalid review session'},status=403)
             try:
                 size=int(self.headers.get('Content-Length','0'))
@@ -175,14 +187,28 @@ def review_handler(directory):
                 try:
                     name='reviewed-'+time.strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
                     dest=root/name
-                    export(source,manifest,dest,decision['groups'],decision.get('crops'))
-                    (dest/'review-decisions.json').write_text(json.dumps(decision,indent=2),encoding='utf-8')
-                    archive=root/f'{name}.zip'
-                    with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_STORED) as z:
-                        for file in dest.rglob('*'):
-                            if file.is_file():
-                                z.write(file,file.relative_to(dest).as_posix())
+                    staging = root / ('.' + name)
+                    try:
+                        export(source,manifest,staging,decision['groups'],decision.get('crops'))
+                        (staging/'review-decisions.json').write_text(json.dumps(decision,indent=2),encoding='utf-8')
+                        staging.rename(dest)
+                    finally:
+                        if staging.exists():
+                            shutil.rmtree(staging)
                     count=sum(not g.get('excluded') for g in decision['groups'])
+                    if self.path == '/export-folder':
+                        return self.respond({'count': count, 'directory': str(dest),
+                                             'opened': open_export_folder(dest)})
+                    archive=root/f'{name}.zip'
+                    temp_archive = archive.with_suffix('.tmp')
+                    try:
+                        with zipfile.ZipFile(temp_archive,'w',compression=zipfile.ZIP_STORED) as z:
+                            for file in dest.rglob('*'):
+                                if file.is_file():
+                                    z.write(file,file.relative_to(dest).as_posix())
+                        temp_archive.replace(archive)
+                    finally:
+                        temp_archive.unlink(missing_ok=True)
                     return self.respond({'count':count,'download':archive.name,'directory':str(dest)})
                 finally:
                     export_lock.release()

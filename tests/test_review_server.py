@@ -67,6 +67,14 @@ class ReviewServerTests(unittest.TestCase):
                     self.assertIsNone(text_record['text'])
                 final=cv2.imread(str(Path(result['directory'])/'slides/0001.png'))
                 np.testing.assert_array_equal(final,crop)
+                request = urllib.request.Request(base+'/export-folder', data=json.dumps(decision).encode(),
+                                                 headers={'Content-Type': 'application/json', 'X-Review-Token': token})
+                folder = json.load(urllib.request.urlopen(request))
+                self.assertEqual(folder['count'], 1)
+                saved = Path(folder['directory'])
+                self.assertTrue((saved/'presentation.txt').is_file())
+                self.assertEqual(list(saved.glob('slides/*.png')), [saved/'slides/0001.png'])
+                self.assertFalse(saved.with_suffix('.zip').exists())
                 decision['crops']['0']=[0,0,float('nan'),1]
                 with self.assertRaises(ValueError): sd.validate_review(m,decision)
                 decision['crops']['0']=[0,0,.000001,1]

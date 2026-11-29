@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 
 from slide_regions import extract
-from slide_ocr import local_numeric_evidence, read_text, text_evidence, signature
+from slide_ocr import local_numeric_evidence, read_text, refine_export_text, same_native_content, text_evidence, signature, word_change_evidence
 from slide_speakers import CHECK_SPEAKER, ENGINE, SPEAKER_ONLY, create_detector, is_protected_slide, speaker_status
 from slide_transitions import ONE_SIDED_REVIEW_REASON
 
@@ -83,8 +83,9 @@ def audit(source,items,groups,decisions,candidates,args,out):
     from slide_dedupe import compare,decode,better_frame
     by_id={i['id']:i for i in items}
     log={'ocr_enabled':getattr(args,'ocr','off')=='on','numeric_splits':[],
-         'numeric_reviews':[], 'ocr_merges':[],'suppressed_distinct_pairs':0}
+         'numeric_reviews':[], 'word_splits':[], 'ocr_merges':[],'suppressed_distinct_pairs':0}
     numeric_reviews = {}
+    word_splits = set()
     start=time.perf_counter()
     def read_native(item):
         return extract(decode(source.read(item['name'])),item)
@@ -122,10 +123,33 @@ def audit(source,items,groups,decisions,candidates,args,out):
         elif local_occlusions:
             evidence['numeric_occlusions'] = sorted(set(evidence.get('numeric_occlusions', []) + local_occlusions))
 
+    @lru_cache(maxsize=32)
+    def refined_item(index):
+        item = by_id[index]
+        refined = refine_export_text(native_for_comparison(index), item['ocr'], cache)
+        if refined is item['ocr']:
+            return item
+        result = {**item, 'ocr': refined}
+        result.pop('_text_signature', None)
+        return result
+
+    def word_changes(a, b, *, refine=False):
+        if any(item.get('ocr', {}).get('status') != 'ok' for item in (a, b)):
+            return None
+        pair = lambda: (native_for_comparison(a['id']), native_for_comparison(b['id']))
+        return word_change_evidence(*(map(refined_item, (a['id'], b['id'])) if refine else (a, b)), pair)
+
+    cache = getattr(args, 'ocr_cache', Path(__file__).with_name('.cache') / 'ocr')
+
+    def record_word_split(a, b, changes):
+        pair = tuple(sorted((a['id'], b['id'])))
+        if pair not in word_splits:
+            word_splits.add(pair)
+            log['word_splits'].append({'a': pair[0], 'b': pair[1], 'word_edits': changes[0]})
+
     def read_targets(targets):
         if not targets:
             return
-        cache = getattr(args, 'ocr_cache', Path(__file__).with_name('.cache') / 'ocr')
         def work(i):
             try:
                 return i, read_text(read_native(by_id[i]), cache)
@@ -171,8 +195,16 @@ def audit(source,items,groups,decisions,candidates,args,out):
                     clear_alternates[a['id']].add(b['id'])
                 elif obscured == ['b']:
                     clear_alternates[b['id']].add(a['id'])
-            if evidence['numeric_conflict']:
+            changes = None
+            if (d['reason'] == 'duplicate' and a['id'] in suspicious_ids
+                    and not evidence['numeric_conflict'] and not evidence.get('numeric_occlusions')):
+                changes = word_changes(a, b)
+                if changes and changes[1]:
+                    changes = word_changes(a, b, refine=True)
+            if evidence['numeric_conflict'] or (changes and changes[1]):
                 remember_numeric(a, b, evidence)
+                if changes and changes[1]:
+                    record_word_split(a, b, changes)
                 separations[a['id']].add(b['id'])
                 separations[b['id']].add(a['id'])
                 group=next(g for g in groups if a['id'] in g['members'])
@@ -183,7 +215,7 @@ def audit(source,items,groups,decisions,candidates,args,out):
                     group['representative']=max(group['members'],key=lambda i:by_id[i]['slide_pixels']*by_id[i]['sharpness'])
                 groups.append({'id':max(g['id'] for g in groups)+1,'representative':a['id'],
                                'members':[a['id']],'builds':0})
-                if not evidence.get('numeric_reviews'):
+                if evidence['numeric_conflict'] and not evidence.get('numeric_reviews'):
                     log['numeric_splits'].append({'a':a['id'],'b':b['id'],**evidence})
         for group in groups:
             representative = group['representative']
@@ -209,17 +241,37 @@ def audit(source,items,groups,decisions,candidates,args,out):
                     continue
                 evidence=compare_text(a,b)
                 ca,cb=evidence['text_cover_a'],evidence['text_cover_b']
-                if (min(evidence['text_words_a'],evidence['text_words_b'])<10 or
-                    evidence['heading_similarity']<.90 or max(ca,cb)<.94):
+                baseline = (min(evidence['text_words_a'], evidence['text_words_b']) >= 10
+                            and evidence['heading_similarity'] >= .90 and max(ca, cb) >= .94)
+                close_text = (min(evidence['text_words_a'], evidence['text_words_b']) > 0
+                              and max(evidence['text_words_a'], evidence['text_words_b'])
+                              - round(max(ca, cb) * min(evidence['text_words_a'], evidence['text_words_b'])) <= 3)
+                if not (baseline or close_text):
                     continue
                 metric=compare(a,b,lambda item: native_for_comparison(item['id']))
                 if metric['content_replacement']:
                     continue
-                dup=(not metric['localized_reveal'] and min(ca,cb)>.96 and metric['changed']<.06
-                     and min(metric['coverage_a'],metric['coverage_b'])>.87)
-                build=(getattr(args,'builds','complete')=='complete' and max(ca,cb)>.965
+                dup=(baseline and not metric['localized_reveal'] and min(ca,cb)>.96
+                     and metric['changed']<.06 and min(metric['coverage_a'],metric['coverage_b'])>.87)
+                build=(baseline and getattr(args,'builds','complete')=='complete' and max(ca,cb)>.965
                        and min(ca,cb)>.42 and max(metric['coverage_a'],metric['coverage_b'])>.89
                        and metric['changed']<.40 and metric['mae']<.19)
+                word_duplicate = False
+                if close_text and not dup and metric['mae'] < .025 and not metric['localized_reveal']:
+                    changes = word_changes(a, b, refine=True)
+                    word_duplicate = bool(changes and changes[0] <= 3 and not changes[1]
+                                          and same_native_content(native_for_comparison(a['id']),
+                                                                  native_for_comparison(b['id'])))
+                    dup = word_duplicate
+                if dup and not word_duplicate and not evidence.get('numeric_occlusions'):
+                    changes = word_changes(a, b)
+                    refined = word_changes(a, b, refine=True) if changes and changes[1] else None
+                    if refined and refined[1]:
+                        record_word_split(a, b, refined)
+                        separations[a['id']].add(b['id'])
+                        separations[b['id']].add(a['id'])
+                        blocked.add(b['id'])
+                        continue
                 if not (dup or build):
                     continue
                 evidence = dict(compare_text(a, b, reread=True) if evidence['numeric_conflict'] else evidence)
@@ -248,14 +300,16 @@ def audit(source,items,groups,decisions,candidates,args,out):
                 ga['members'].extend(gb['members'])
                 ga['builds']+=gb['builds']+int(build and not dup)
                 removed.add(gb['id'])
-                log['ocr_merges'].append({'a':a['id'],'b':b['id'],'reason':'ocr-build' if build and not dup else 'ocr-duplicate',**evidence})
+                reason = 'ocr-word-duplicate' if word_duplicate else 'ocr-build' if build and not dup else 'ocr-duplicate'
+                log['ocr_merges'].append({'a': a['id'], 'b': b['id'], 'reason': reason, **evidence})
         groups=[g for g in groups if g['id'] not in removed]
         owners={i:g for g in groups for i in g['members']}
-        numeric_groups = {frozenset((owners[a]['id'], owners[b]['id'])) for a, b in numeric_reviews}
+        distinct_groups = {frozenset((owners[a]['id'], owners[b]['id']))
+                       for a, b in set(numeric_reviews) | word_splits}
         filtered=[]
         for pair in candidates:
             first, second = (owners[pair[k]] for k in ('a', 'b'))
-            if frozenset((first['id'], second['id'])) in numeric_groups:
+            if frozenset((first['id'], second['id'])) in distinct_groups:
                 continue
             a, b = by_id[first['representative']], by_id[second['representative']]
             if a.get('ocr',{}).get('status')=='ok' and b.get('ocr',{}).get('status')=='ok':

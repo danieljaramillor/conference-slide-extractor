@@ -1,7 +1,8 @@
-# Conference Slide Extractor 2.16.0
+# Conference Slide Extractor 2.17.0
 
-- Double-click the Windows executable to open a small launcher and a first-run walkthrough in your browser.
-- Try an included three-capture ZIP, review the two selected slides, and export the result. Reopen the walkthrough from **Quick start**.
-- Use the same executable for scheduled Windows jobs. `init-server` prepares a folder and an offline setup guide. `run-inbox` processes finished ZIPs and retains originals and logs for review.
+- Choose a screenshot folder directly or submit a ZIP. The automatic deck is saved as a folder as soon as the batch finishes.
+- Open the slide folder from the batch list or save the current selection from the review screen. Review and ZIP export are available when needed.
+- The extractor checks whole-word OCR differences against the native captures so it can merge more repeats and retain genuine changes.
+- Read the full recognized presentation in `presentation.txt` or use the per-slide text and structured tables in `slides.jsonl`.
 
 Download `ConferenceSlideExtractor-Windows-x64.exe` under **Assets** and double-click it. See the repository README for storage, Windows Server, and command-line use. Use `SHA256SUMS.txt` to verify the download. The Windows executable is unsigned.

@@ -5,7 +5,7 @@ import argparse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import shutil
@@ -16,11 +16,51 @@ from urllib.parse import unquote, urlsplit
 import webbrowser
 import zipfile
 
-from review_server import review_handler
+from review_server import open_export_folder, review_handler
+from slide_dedupe import EXTENSIONS
 
 APP_DIR = Path(__file__).resolve().parent
 JOB_ID = re.compile(r'[0-9a-f]{16}')
 PROGRESS_LINES = ('Processing ', 'Read ', 'Offline OCR:', 'OCR ', 'Writing ')
+
+
+def copy_upload(reader, writer, size):
+    while size:
+        chunk = reader.read(min(size, 1024**2))
+        if not chunk:
+            raise ValueError('The transfer ended early. Select the input again to retry.')
+        writer.write(chunk)
+        size -= len(chunk)
+
+
+def receive_folder(reader, upload, size):
+    header = reader.readline(min(size, 4 * 1024**2 + 1))
+    if not header.endswith(b'\n') or len(header) > 4 * 1024**2:
+        raise ValueError('The screenshot folder list is too large or incomplete.')
+    files = json.loads(header)
+    if not isinstance(files, list) or not files:
+        raise ValueError('Choose a folder containing screenshots.')
+    names = set()
+    remaining = size - len(header)
+    with zipfile.ZipFile(upload, 'w', compression=zipfile.ZIP_STORED) as archive:
+        for entry in files:
+            if not isinstance(entry, list) or len(entry) != 2:
+                raise ValueError('Invalid screenshot folder entry.')
+            name, length = entry
+            if not isinstance(name, str) or type(length) is not int or not 0 <= length <= remaining:
+                raise ValueError('Invalid screenshot folder entry.')
+            path = PurePosixPath(name)
+            if (path.as_posix() != name or path.is_absolute()
+                    or any(part == '..' for part in path.parts)
+                    or any(ord(char) < 32 or char in '\\:' for char in name)
+                    or path.suffix.lower() not in EXTENSIONS or name.casefold() in names):
+                raise ValueError('Invalid or repeated screenshot filename.')
+            names.add(name.casefold())
+            with archive.open(name, 'w', force_zip64=length >= zipfile.ZIP64_LIMIT) as file:
+                copy_upload(reader, file, length)
+            remaining -= length
+    if remaining:
+        raise ValueError('The screenshot folder size does not match its file list.')
 
 
 class Batches:
@@ -227,7 +267,8 @@ def build_app(directory, port=0, workers=8, ocr_workers=4, existing=None, max_up
         def do_POST(self):
             if not self.local_host():
                 return self.respond({'error': 'Local application requests only'}, status=403)
-            if self.path not in ('/jobs', '/quick-start/seen'):
+            save = re.fullmatch(r'/batches/(pilot|[0-9a-f]{16})/save-selected', self.path)
+            if self.path not in ('/jobs', '/quick-start/seen') and not save:
                 return self.mount_review('POST')
             if not secrets.compare_digest(self.headers.get('X-Batch-Token', ''), upload_token):
                 return self.respond({'error': 'Reload the batch screen and try again.'}, status=403)
@@ -237,11 +278,23 @@ def build_app(directory, port=0, workers=8, ocr_workers=4, existing=None, max_up
                 except OSError:
                     return self.respond({'error': 'Could not save your tutorial preference.'}, status=500)
                 return self.respond({'saved': True})
+            if save:
+                job_id = save[1]
+                try:
+                    batches.review(job_id)
+                    root = batches.existing if job_id == 'pilot' else batches.directory / job_id / 'result'
+                    selected = root / 'selected'
+                    if not (selected / 'mapping.csv').is_file():
+                        raise FileNotFoundError('This batch has no automatic export.')
+                    return self.respond({'directory': str(selected), 'opened': open_export_folder(selected)})
+                except (OSError, ValueError) as exc:
+                    return self.respond({'error': str(exc)}, status=400)
+            folder = self.headers.get('Content-Type') == 'application/x-slide-folder'
             name = unquote(self.headers.get('X-Archive-Name', '')).replace('\\', '/').rsplit('/', 1)[-1]
             try:
                 size = int(self.headers.get('Content-Length', '0'))
-                if not (0 < size <= max_upload_gib * 1024**3) or not name.lower().endswith('.zip'):
-                    raise ValueError(f'Choose a ZIP file up to {max_upload_gib} GiB.')
+                if not (0 < size <= max_upload_gib * 1024**3) or not name or (not folder and not name.lower().endswith('.zip')):
+                    raise ValueError(f'Choose a screenshot folder or ZIP up to {max_upload_gib} GiB.')
                 if shutil.disk_usage(batches.directory).free < size + 512 * 1024**2:
                     raise ValueError('The batch disk needs more free space.')
                 job, status = batches.reserve(name[:255])
@@ -250,14 +303,11 @@ def build_app(directory, port=0, workers=8, ocr_workers=4, existing=None, max_up
             upload = job / 'input.zip'
             try:
                 self.connection.settimeout(60)
-                with upload.open('wb') as stream:
-                    remaining = size
-                    while remaining:
-                        chunk = self.rfile.read(min(remaining, 1024**2))
-                        if not chunk:
-                            raise ValueError('ZIP transfer ended early. Select it again to retry.')
-                        stream.write(chunk)
-                        remaining -= len(chunk)
+                if folder:
+                    receive_folder(self.rfile, upload, size)
+                else:
+                    with upload.open('wb') as stream:
+                        copy_upload(self.rfile, stream, size)
                 if not zipfile.is_zipfile(upload):
                     raise ValueError('The selected file is not a readable ZIP archive.')
             except (OSError, ValueError) as exc:

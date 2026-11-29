@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from slide_ocr import text_evidence
+from slide_ocr import text_evidence, word_change_evidence
 
 
 def _capture(*cells):
@@ -19,6 +19,23 @@ def _capture(*cells):
 
 
 class NumericEvidenceTests(unittest.TestCase):
+    def test_whole_word_changes_require_visible_native_differences(self):
+        a = _capture(('After treatment the result was stable', 160, 20))
+        b = _capture(('After treatment the result was unstable', 161, 20))
+        pixels = np.full((800, 1440, 3), 248, np.uint8)
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, pixels)), (1, False))
+        changed = pixels.copy()
+        changed[165:173, 660:671] = 35
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (1, True))
+
+    def test_a_changed_percent_symbol_can_be_material_without_word_edits(self):
+        a = _capture(('47.8%', 160, 20))
+        b = _capture(('47.8', 160, 20))
+        pixels = np.full((800, 1440, 3), 248, np.uint8)
+        changed = pixels.copy()
+        changed[165:173, 660:671] = 35
+        self.assertEqual(word_change_evidence(a, b, lambda: (pixels, changed)), (0, True))
+
     def test_identical_rows_match_even_when_their_centers_are_close(self):
         a = _capture(('4 (80.0)', 160, 20), ('1 (20.0)', 177, 20))
         b = _capture(('1 (20.0)', 178, 20), ('4 (80.0)', 161, 20))

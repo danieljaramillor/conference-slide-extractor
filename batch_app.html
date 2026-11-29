@@ -18,17 +18,18 @@
     <section class="intake-panel glass" aria-labelledby="new-title">
       <div class="hero-copy">
         <h1 id="new-title">From captures<br>to <em>slides.</em></h1>
-        <p>Turn a ZIP of conference screenshots into distinct slides with searchable text.</p>
+        <p>Turn a folder or ZIP of conference screenshots into distinct slides with searchable text.</p>
       </div>
       <form id="submit" class="intake-form">
         <div id="drop-zone" class="drop-zone">
           <span class="upload-mark" aria-hidden="true">↑</span>
           <h2>Drop a screenshot ZIP</h2>
           <p id="file-name" class="file-name" aria-live="polite">Or choose a file from your device</p>
-          <label class="file-button">Choose ZIP<input id="archive" type="file" accept=".zip,application/zip" required></label>
+          <label class="file-button">Choose ZIP<input id="archive" type="file" accept=".zip,application/zip"></label>
+          <label class="file-button">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
         </div>
         <button id="start" class="primary" type="submit" disabled>Extract slides</button>
-        <progress id="transfer" max="100" hidden aria-label="ZIP transfer progress"></progress>
+        <progress id="transfer" max="100" hidden aria-label="Screenshot transfer progress"></progress>
         <p id="status" class="notice" role="status" aria-live="polite" hidden></p>
       </form>
     </section>
@@ -40,9 +41,9 @@
   <dialog id="quick-start" aria-labelledby="guide-title">
     <h2 id="guide-title">Extract your first slides</h2>
     <ol class="guide-steps">
-      <li><strong>Choose a screenshot ZIP</strong><p>Use one conference session per ZIP. Keep the captures in order with numbered filenames or timestamps.</p></li>
+      <li><strong>Choose a screenshot folder or ZIP</strong><p>Use one conference session per batch. Keep the captures in order with numbered filenames or timestamps.</p></li>
       <li><strong>Select Extract slides</strong><p>Follow progress under Batches. The extractor groups repeat captures and reads the slide text on this computer.</p></li>
-      <li><strong>Review and export</strong><p>Open Review slides. Compare flagged captures, check the deck, then export the ZIP with slide images and text.</p></li>
+      <li><strong>Review and export</strong><p>Choose Open slide folder to see the saved images and text. Choose Review slides to inspect flagged captures or adjust the selection.</p></li>
     </ol>
     <p class="guide-note">Try the practice ZIP for a first run. Its three screenshots include one repeat.</p>
     <p id="guide-error" role="status" hidden></p>
@@ -55,6 +56,10 @@
   <script>
     const token = '__UPLOAD_TOKEN__';
     const archive = document.getElementById('archive');
+    const folder = document.getElementById('folder');
+    const imageFile = /\.(?:jpe?g|png|webp|bmp|tiff?)$/i;
+    let folderFiles = [];
+    let folderName = '';
     const start = document.getElementById('start');
     const dropZone = document.getElementById('drop-zone');
     const fileName = document.getElementById('file-name');
@@ -94,6 +99,8 @@
         if (!response.ok) throw new Error();
         const transfer = new DataTransfer();
         transfer.items.add(new File([await response.blob()], 'Practice session.zip', {type: 'application/zip'}));
+        folder.value = '';
+        folderFiles = [];
         archive.files = transfer.files;
         updateSelection();
         guide.close();
@@ -114,11 +121,11 @@
     }
 
     function updateButton() {
-      start.disabled = busy || uploading || !archive.files.length;
+      start.disabled = busy || uploading || !(archive.files.length || folderFiles.length);
     }
 
     function updateSelection() {
-      fileName.textContent = archive.files[0]?.name || 'Or choose a file from your device';
+      fileName.textContent = archive.files[0]?.name || (folderFiles.length ? folderName : '') || 'Or choose a file from your device';
       updateButton();
     }
 
@@ -160,7 +167,29 @@
           link.className = 'action';
           link.href = `/batches/${batch.id}/`;
           link.textContent = 'Review slides';
-          row.append(info, link);
+          const actions = document.createElement('div');
+          actions.className = 'guide-actions';
+          const open = document.createElement('button');
+          open.className = 'action';
+          open.type = 'button';
+          open.textContent = 'Open slide folder';
+          open.onclick = async () => {
+            open.disabled = true;
+            try {
+              const response = await fetch(`/batches/${batch.id}/save-selected`, {
+                method: 'POST', headers: { 'X-Batch-Token': token }
+              });
+              const result = await response.json();
+              if (!response.ok) throw new Error(result.error);
+              message(`Slides and text saved in ${result.directory}`);
+            } catch (error) {
+              message(error.message, true);
+            } finally {
+              open.disabled = false;
+            }
+          };
+          actions.append(open, link);
+          row.append(info, actions);
         } else {
           const state = document.createElement('div');
           const failed = batch.state === 'failed';
@@ -192,7 +221,18 @@
       updateButton();
     }
 
-    archive.addEventListener('change', updateSelection);
+    archive.addEventListener('change', () => {
+      folder.value = '';
+      folderFiles = [];
+      updateSelection();
+    });
+    folder.addEventListener('change', () => {
+      archive.value = '';
+      folderFiles = Array.from(folder.files).filter(file => imageFile.test(file.name));
+      folderName = folderFiles[0]?.webkitRelativePath.split('/')[0] || '';
+      message(folderFiles.length ? '' : 'Choose a folder containing screenshots.', !folderFiles.length);
+      updateSelection();
+    });
     dropZone.addEventListener('dragover', event => {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
@@ -211,45 +251,52 @@
         message('Drop one screenshot ZIP file.', true);
         return;
       }
+      folder.value = '';
+      folderFiles = [];
       archive.files = files;
       message('');
       updateSelection();
     });
     document.getElementById('submit').addEventListener('submit', event => {
       event.preventDefault();
-      const file = archive.files[0];
-      if (!file || busy || uploading) return;
+      const zip = archive.files[0];
+      if ((!zip && !folderFiles.length) || busy || uploading) return;
+      const name = zip ? zip.name : folderName;
+      const fileList = folderFiles.map(file => [file.webkitRelativePath.split('/').slice(1).join('/'), file.size]);
+      const input = zip || new Blob([JSON.stringify(fileList) + '\n', ...folderFiles], { type: 'application/x-slide-folder' });
       uploading = true;
       updateButton();
       transfer.value = 0;
       transfer.hidden = false;
-      message('Sending ZIP to the extraction machine…');
+      message('Sending screenshots to the extraction machine…');
       const request = new XMLHttpRequest();
       request.open('POST', '/jobs');
       request.setRequestHeader('X-Batch-Token', token);
-      request.setRequestHeader('X-Archive-Name', encodeURIComponent(file.name));
+      request.setRequestHeader('X-Archive-Name', encodeURIComponent(name));
       request.upload.onprogress = event => {
         if (event.lengthComputable) transfer.value = 100 * event.loaded / event.total;
       };
       request.onload = () => {
         if (request.status === 202) {
           archive.value = '';
+          folder.value = '';
+          folderFiles = [];
           updateSelection();
-          message('ZIP received. Follow processing in Batches.');
+          message('Screenshots received. Follow processing in Batches.');
         } else {
-          let error = 'The ZIP could not be submitted.';
+          let error = 'The screenshots could not be submitted.';
           try { error = JSON.parse(request.responseText).error || error; } catch {}
           message(error, true);
         }
       };
-      request.onerror = () => message('Transfer failed. Select the ZIP to retry.', true);
+      request.onerror = () => message('Transfer failed. Select the input to retry.', true);
       request.onloadend = () => {
         uploading = false;
         transfer.hidden = true;
         busy = true;
         refresh();
       };
-      request.send(file);
+      request.send(input);
     });
     refresh();
     if (__FIRST_RUN__) openGuide();

@@ -27,7 +27,7 @@ from slide_text import SESSION_TEXT, slide_text_record
 from slide_transitions import EXCLUSION_REASON, capture_runs, mark_crossfades, mark_one_sided_transitions
 
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff'}
-APP_VERSION = '2.16.0'
+APP_VERSION = '2.17.0'
 cv2.setNumThreads(1)
 
 
@@ -404,6 +404,7 @@ def run(args):
         if group['representative'] in by_id and by_id[group['representative']].get('transition_review')
     ]
     audit_log['transition_detection'] = {'auto_excluded': transition_exclusions, 'needs_review': transition_reviews}
+    groups.sort(key=lambda group: min(group['members']))
     # Reconcile suspicious pairs to final groups and retain the closest example per pair.
     owner = {m: g['id'] for g in groups for m in g['members']}
     unique_pairs = {}
@@ -517,6 +518,10 @@ def export(source, manifest, dest, overrides=None, crops=None):
         confirm_footer_numbers(records, footers)
         for record in records:
             session_text.write(json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+    with (dest / 'presentation.txt').open('w', encoding='utf-8', newline='\n') as text:
+        for record in records:
+            text.write(f"Slide {record['slide_number']} — {record['source']}\n")
+            text.write((record['text'] or f"[No readable text. OCR status: {record['ocr_status']}]") + '\n\n')
     return refinement
 
 

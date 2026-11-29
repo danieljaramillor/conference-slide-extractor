@@ -96,8 +96,8 @@ def check(directory, *, browser_channel='chrome'):
                 legacy_card = page.locator(f'#group-{legacy["id"]}')
                 with page.expect_response(lambda response: response.url.endswith('/decisions') and response.ok):
                     legacy_card.get_by_role('button', name='Restore to deck').click()
-                assert continue_review.inner_text() == 'Return to slide issues'
-                assert page.locator('#export-tab').is_disabled()
+                assert continue_review.inner_text() == 'Continue to export'
+                assert page.locator('#export-tab').is_enabled()
                 page.reload()
                 assert page.locator('#issues-tab').get_attribute('aria-current') == 'step'
                 assert 'likely speaker footage' in page.locator('#issue-reasons').inner_text()
@@ -117,7 +117,7 @@ def check(directory, *, browser_channel='chrome'):
                 assert mixed['representative'] == included['representative']
                 assert not mixed.get('excluded')
                 assert mixed.get('auto_exclusion') is None
-                assert page.locator('#export-tab').is_disabled()
+                assert page.locator('#export-tab').is_enabled()
 
                 page.locator('#filter').select_option('included')
                 while cards.count():
@@ -175,7 +175,7 @@ def check_transition_review(directory, *, browser_channel='chrome'):
                 blend = page.locator(f'#group-{transition["id"]}')
                 expect(blend.locator('.info > .badge')).to_have_text('Blended transition')
                 blend.get_by_role('button', name='Restore to deck').click()
-                page.get_by_role('button', name='Return to slide issues').click()
+                page.get_by_role('button', name='Continue to export').click()
                 expect(page.locator('#issue-reasons')).to_contain_text('overlap between two slides')
                 page.get_by_role('button', name='Exclude slide').click()
                 page.get_by_role('button', name='Continue to deck review').click()

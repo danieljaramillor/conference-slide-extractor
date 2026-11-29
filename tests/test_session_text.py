@@ -196,6 +196,8 @@ class SessionTextTests(unittest.TestCase):
             result = [json.loads(line) for line in (root/'reviewed/slides.jsonl').read_text('utf-8').splitlines()]
             self.assertEqual([(row['slide_number'],row['text'],row['source']) for row in result],
                              [(1,'Cropped to 900','2.png'), (2,'Captured 0','0.png')])
+            self.assertEqual((root/'reviewed/presentation.txt').read_text('utf-8'),
+                             'Slide 1 — 2.png\nCropped to 900\n\nSlide 2 — 0.png\nCaptured 0\n\n')
 
 
 if __name__ == '__main__':

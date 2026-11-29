@@ -9,12 +9,38 @@ import unittest
 import zipfile
 
 import cv2
+import numpy as np
 
 import slide_dedupe as sd
 from mixed_fixtures import make_slide,embed
 
 
 class OCRIntegrationTests(unittest.TestCase):
+    def test_sparse_slide_merges_when_ocr_and_native_pixels_agree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            captures = root / 'captures'
+            captures.mkdir()
+            for index, shade in enumerate((183, 189, 189)):
+                image = np.full((900, 1600, 3), 245, np.uint8)
+                cv2.putText(image, 'Trial results', (200, 300), cv2.FONT_HERSHEY_SIMPLEX,
+                            1.7, (45, 45, 45), 3, cv2.LINE_AA)
+                cv2.putText(image, 'Summary', (200, 490), cv2.FONT_HERSHEY_SIMPLEX,
+                            1.1, (shade,) * 3, 2, cv2.LINE_AA)
+                self.assertTrue(cv2.imwrite(str(captures / f'capture-{index}.png'), image))
+            output = root / 'out'
+            args = argparse.Namespace(input=str(captures), output=str(output), workers=2, crop=None,
+                                      builds='complete', ocr='on', ocr_workers=1, ocr_cache=root / 'cache')
+            with contextlib.redirect_stdout(io.StringIO()):
+                sd.run(args)
+            manifest = json.loads((output / 'manifest.json').read_text('utf-8'))
+            self.assertEqual(manifest['stats']['selected'], 1)
+            self.assertFalse(manifest['review_pairs'])
+            self.assertEqual(manifest['audit']['ocr_merges'][0]['reason'], 'ocr-word-duplicate')
+            text = (output / 'selected/presentation.txt').read_text('utf-8')
+            self.assertIn('Trial results', text)
+            self.assertIn('Summary', text)
+
     def test_small_number_change_is_not_lost_across_layouts(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory); archive=root/'pool.zip'
